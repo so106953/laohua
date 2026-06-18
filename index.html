@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>UL 60691 精准老化排期 (V13 修正版)</title>
+    <style>
+        :root {
+            --color-A: #1A237E; --color-B: #1B5E20; --color-C: #E65100;
+            --color-D: #4A148C; --color-E: #004D40; --color-F: #B71C1C; --color-G: #3E2723;
+            --active-red: #D32F2F;
+        }
+        body { font-family: -apple-system, system-ui, sans-serif; background: #F2F4F7; padding: 12px; margin: 0; color: #1C1C1E; }
+        .card { background: white; border-radius: 12px; padding: 16px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .action-focus { background: #FFFFFF; border: 3px solid var(--active-red); border-radius: 12px; padding: 18px; text-align: center; margin-bottom: 12px; position: sticky; top: 0; z-index: 100; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        .stage-tag { background: #333; color: #FFF; padding: 3px 12px; border-radius: 20px; font-size: 13px; font-weight: bold; margin-bottom: 8px; display: inline-block; }
+        .big-time { display: block; font-size: 28px; font-weight: 900; color: var(--active-red); margin: 8px 0; font-family: 'Courier New', monospace; }
+        /* 虚线已去掉，增加了间距 */
+        .info-row { font-size: 13px; padding-top: 5px; margin-top: 5px; line-height: 1.5; color: #444; border-top: none !important; }
+        label { display: block; font-size: 12px; color: #666; margin-bottom: 4px; font-weight: bold; }
+        input { width: 100%; border: 1px solid #CCC; border-radius: 8px; padding: 12px; font-size: 16px; box-sizing: border-box; margin-bottom: 12px; }
+        button { width: 100%; background: #007AFF; color: white; border: none; padding: 16px; border-radius: 10px; font-size: 18px; font-weight: bold; }
+        table { width: 100%; border-collapse: collapse; font-size: 11px; table-layout: fixed; }
+        th { background: #F8F9FA; padding: 10px 2px; color: #8E8E93; border-bottom: 2px solid #EEE; }
+        td { padding: 12px 2px; text-align: center; border-bottom: 1px solid #EEE; position: relative; }
+        .row-now { background-color: var(--active-red) !important; color: white !important; font-weight: bold; }
+        .row-past { background-color: #E8F5E9; color: #4CAF50; opacity: 0.8; }
+        .row-future { color: #999; background: #FAFAFA; }
+        .week-end { border-bottom: 3px double #333 !important; } 
+        .phase-header { background: #F2F2F7; font-weight: bold; font-size: 11px; text-align: left; padding: 8px 12px; border-top: 2.5px solid #DDD; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h2 style="margin:0 0 12px 0; font-size:17px; color:#007AFF;">1. 实验参数设置</h2>
+    <label>测试开始时刻 (Start Time)</label>
+    <input type="datetime-local" id="startMoment">
+    <label>软件显示当前总小时数 (h)</label>
+    <input type="number" id="currentH" placeholder="例如: 620" step="0.01">
+    <label>额定温度 Tf (℃)</label>
+    <input type="number" id="tfVal" value="125">
+    <button onclick="run()">生成带温度排期表</button>
+</div>
+<div id="resBox" style="display:none;">
+    <div class="action-focus">
+        <div class="stage-tag"><span id="lStage">--</span></div>
+        <div style="font-size:13px; color:#D32F2F; font-weight:bold;">🕒 烤箱下一【变温/休息】时刻：</div>
+        <span id="targetDT" class="big-time">--/-- --:--</span>
+        <div class="info-row">
+            软件当前时刻对应现实：<b id="nowDT">--</b><br>
+            当前段落状态：<b id="lSeg">--</b> (设定温度: <span id="lTmp">--</span>℃)
+        </div>
+    </div>
+    <div class="card" style="padding: 10px 5px;">
+        <h2 style="font-size:15px; margin-bottom:10px;">2. 详细动作时间轴 (60-36-72)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th style="width:20%">阶段/段落</th><th style="width:12%">设定</th><th style="width:34%">开始时刻</th><th style="width:34%">结束时刻</th>
+                </tr>
+            </thead>
+            <tbody id="tbBody"></tbody>
+        </table>
+    </div>
+</div>
+<script>
+    const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    document.getElementById('startMoment').value = d.toISOString().slice(0, 16);
+    const STAGES = [
+        { id: 'A', name: '阶段 A', weeks: 2, off: -35, color: '#1A237E' },
+        { id: 'B', name: '阶段 B', weeks: 2, off: -25, color: '#1B5E20' },
+        { id: 'C', name: '阶段 C', weeks: 1, off: -20, color: '#E65100' },
+        { id: 'D', name: '阶段 D', weeks: 1, off: -15, color: '#4A148C' },
+        { id: 'E', name: '阶段 E', weeks: 1, off: -10, color: '#004D40' },
+        { id: 'F', name: '阶段 F', weeks: 1, off: -5, color: '#B71C1C' },
+        { id: 'G', name: '阶段 G', weeks: 0, off: 5, color: '#3E2723', isG: true }
+    ];
+    function fmt(dt) {
+        const x = new Date(dt);
+        return (x.getMonth()+1).toString().padStart(2,'0')+'/'+x.getDate().toString().padStart(2,'0')+' '+
+               x.getHours().toString().padStart(2,'0')+':'+x.getMinutes().toString().padStart(2,'0');
+    }
+    function run() {
+        const tf = parseFloat(document.getElementById('tfVal').value);
+        const start = new Date(document.getElementById('startMoment').value);
+        const nowH = parseFloat(document.getElementById('currentH').value);
+        let timeline = [], cum = 0;
+        STAGES.forEach(s => {
+            if(s.isG) {
+                timeline.push({ sid: s.id, color: s.color, label: '阶段G(终)', t: '加热', temp: tf+s.off, start: cum, end: cum + 24, isEndOfWeek: true });
+                cum += 24;
+            } else {
+                for(let w=1; w<=s.weeks; w++) {
+                    const steps = [{l:`W${w}-加热1`,h:60,t:'加热'},{l:`休息D3`,h:12,t:'休息'},{l:`W${w}-加热2`,h:36,t:'加热'},{l:`休息D5`,h:12,t:'休息'},{l:`W${w}-加热3`,h:72,t:'加热', isEndOfWeek: true}];
+                    steps.forEach(st => {
+                        timeline.push({ sid: s.id, color: s.color, label: st.l, t: st.t, temp: st.t==='加热'?(tf+s.off):'室温', start: cum, end: cum + st.h, isEndOfWeek: st.isEndOfWeek || false });
+                        cum += st.h;
+                    });
+                }
+            }
+        });
+        let active = null, html = "", last = "";
+        timeline.forEach(item => {
+            if(item.sid !== last) {
+                const stageData = STAGES.find(x => x.id === item.sid);
+                html += `<tr class="phase-header"><td colspan="4" style="color:${item.color}">● 阶段 ${item.sid}（目标：${tf+stageData.off}℃）</td></tr>`;
+                last = item.sid;
+            }
+            let cls = nowH >= item.end ? "row-past" : (nowH >= item.start && nowH < item.end ? "row-now" : "row-future");
+            if(cls === "row-now") active = item;
+            html += `<tr class="${cls} ${item.isEndOfWeek?'week-end':''}">
+                <td><b style="color:${cls==='row-now'?'#FFF':item.color}">${item.label}</b></td><td>${item.temp}</td>
+                <td>${fmt(new Date(start.getTime() + item.start * 3600000))}</td><td>${fmt(new Date(start.getTime() + item.end * 3600000))}</td>
+            </tr>`;
+        });
+        document.getElementById('resBox').style.display = 'block';
+        document.getElementById('tbBody').innerHTML = html;
+        document.getElementById('nowDT').innerText = fmt(new Date(start.getTime() + nowH * 3600000));
+        if(active) {
+            document.getElementById('lStage').innerText = "当前处于：" + active.sid; 
+            document.getElementById('targetDT').innerText = fmt(new Date(start.getTime() + active.end * 3600000));
+            document.getElementById('lSeg').innerText = active.label; document.getElementById('lTmp').innerText = active.temp;
+        } else if(nowH >= 1560) { document.getElementById('targetDT').innerText = "老化已结束"; }
+        window.scrollTo({ top: 350, behavior: 'smooth' });
+    }
+</script>
+</body>
+</html>
